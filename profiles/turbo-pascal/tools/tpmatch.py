@@ -1167,7 +1167,16 @@ def compare_routine_two_pass(
                     )
             elif val_a != val_o:
                 # Far procedure pointer offset (`@Unit.Proc`): paired with an adjacent relocated segment load
-                far_ptr_ok = False
+                # Interrupt procedure prologue loads DGROUP (`mov ax, DGROUP; mov ds, ax`):
+                # the paragraph differs between target and candidate, the role does not.
+                dseg_a = map_a.data_segment()
+                far_ptr_ok = (
+                    io.opcode == 0xB8
+                    and dseg_a is not None
+                    and target_ctx.settings.dgroup_para is not None
+                    and val_a == dseg_a.para
+                    and val_o == target_ctx.settings.dgroup_para
+                )
                 # CS literal pool offset that did not move under Pass B (the code pad proc is
                 # smart-linked away): same distance before the entry and identical pool bytes.
                 if (
