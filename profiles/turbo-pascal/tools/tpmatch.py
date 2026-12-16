@@ -1348,6 +1348,19 @@ def compare_routine_two_pass(
                                         pos = cand_pos + 2
                                         matched_dgroup = True
                                         break
+                                # (a0) DGROUP paragraph immediate (interrupt prologue `mov ax, DGROUP`)
+                                dseg_a = map_a.data_segment()
+                                if (
+                                    o_lit[cand_pos] == 0xB8
+                                    and dseg_a is not None
+                                    and target_ctx.settings.dgroup_para is not None
+                                    and val_a == dseg_a.para
+                                    and val_o == target_ctx.settings.dgroup_para
+                                ):
+                                    verified.update((cand_pos, cand_pos + 1))
+                                    pos = cand_pos + 2
+                                    matched_dgroup = True
+                                    break
                                 # (b) DGROUP global / negative-base / local typed-const offset
                                 if _match_dgroup_offset(
                                     map_a=map_a,
