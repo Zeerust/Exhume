@@ -97,10 +97,15 @@ class MapFile:
         return sorted((p for p in self.publics if p.seg == seg_para), key=lambda p: p.off)
 
     def public_at(self, seg_para: int, off: int) -> MapPublic | None:
-        for p in self.publics:
-            if p.seg == seg_para and p.off == off:
+        hits = [p for p in self.publics if p.seg == seg_para and p.off == off]
+        if not hits:
+            return None
+        # TP4 emits an anonymous '@' alongside the real name at some addresses;
+        # prefer the named public so call targets resolve by name.
+        for p in hits:
+            if p.name.strip() not in ("", "@"):
                 return p
-        return None
+        return hits[0]
 
     def far_public_at(self, seg_para: int, off: int) -> MapPublic | None:
         hit = self.stub_publics.get((seg_para, off))
