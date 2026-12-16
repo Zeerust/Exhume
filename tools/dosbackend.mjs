@@ -44,7 +44,10 @@ function onPath(name) {
 export function binary(name) {
   const env = { "dosbox-x": "EXHUME_DOSBOX_X", staging: "EXHUME_DOSBOX_STAGING", emu2: "EXHUME_EMU2" }[name];
   if (env && process.env[env]) return existsSync(process.env[env]) ? process.env[env] : null;
-  if (name === "dosbox-x") return onPath("dosbox-x");
+  if (name === "dosbox-x") {
+    // Windows resolves dosbox-x through PATHEXT, but onPath stats the exact name.
+    return onPath("dosbox-x") || (process.platform === "win32" ? onPath("dosbox-x.exe") : null);
+  }
   if (name === "staging") {
     for (const p of [join(homedir(), "Applications/DOSBox Staging.app/Contents/MacOS/dosbox"),
       "/Applications/DOSBox Staging.app/Contents/MacOS/dosbox"]) if (existsSync(p)) return p;
