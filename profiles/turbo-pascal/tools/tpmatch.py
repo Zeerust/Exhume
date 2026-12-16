@@ -410,7 +410,7 @@ def generate_match_driver(unit: tpmap.UnitEntry, routine_names: list[str], *,
     if unit.id.upper() not in [u.upper() for u in uses]:
         uses.append(unit.id)
 
-    lines = ["program MATCHDRV;", "uses"]
+    lines = ["{$T+}", "program MATCHDRV;", "uses"]
     for i in range(0, len(uses), 8):
         chunk = ", ".join(uses[i:i + 8])
         suffix = ";" if i + 8 >= len(uses) else ","

@@ -245,6 +245,34 @@ def _ci_find(directory: str, name: str) -> str | None:
     return None
 
 
+def _tp_tpmap_exe(tc_home: str) -> str | None:
+    """Host path of TPMAP.EXE, Turbo Pascal 4's .TPM -> .MAP converter, when supplied.
+
+    TP4 does not write a .MAP at all: with {$T+} TPC writes <stem>.TPM, and TPMAP.EXE
+    (normally in TOOLS) turns it into the .MAP the matcher parses.
+    """
+    for entry in os.listdir(tc_home):
+        full = os.path.join(tc_home, entry)
+        if entry.upper() == "TOOLS" and os.path.isdir(full):
+            hit = _ci_find(full, "TPMAP.EXE")
+            if hit:
+                return hit
+    return _ci_find(tc_home, "TPMAP.EXE")
+
+
+def compile_batch(compiler: str, opts: str, main_dos: str, stem: str, *, tpmap: bool) -> list[str]:
+    """Batch lines for one TPC run: the compile, then TP4's .TPM -> .MAP conversion.
+
+    TPMAP.EXE is staged in C:\\ like any other tool, so the line is a plain program
+    line that emu2 can run too.  Its output goes to NUL, not RUN.LOG, so a failed
+    conversion cannot trip the compile log's error check.
+    """
+    lines = [f"{compiler} {opts} {main_dos}"]
+    if tpmap:
+        lines.append(f"TPMAP.EXE {stem} > NUL")
+    return lines
+
+
 class Toolchain:
     """Runs Turbo Pascal (TPC.EXE / BPC.EXE) and TASM through Exhume's tools/dosrun.mjs."""
 
@@ -307,10 +335,18 @@ class Toolchain:
 
         tc_home = self._check_home(toolchain_home)
         # Remove stale outputs before running so a failed compile never reuses old bytes.
-        for ext in (".EXE", ".MAP", ".OVR", ".TPU", ".LOG"):
+        for ext in (".EXE", ".MAP", ".OVR", ".TPU", ".TPM", ".DEP", ".LOG"):
             old = _ci_find(out_dir, stem + ext)
             if old and os.path.exists(old):
                 os.unlink(old)
+
+        # TP4's .MAP comes from TPMAP.EXE, so stage it and run it in the same DOS session.
+        tpmap_exe = _tp_tpmap_exe(tc_home)
+        if tpmap_exe:
+            files_map["TPMAP.EXE"] = tpmap_exe
+
+        def _batch(opts: str) -> list[str]:
+            return compile_batch(self.s.compiler, opts, main_dos, stem, tpmap=bool(tpmap_exe))
 
         dosrun = os.path.join(EXHUME, "tools", "dosrun.mjs")
 
@@ -336,12 +372,12 @@ class Toolchain:
                 lt = (p.stdout + "\n" + p.stderr).strip()
             return p, lt
 
-        proc, log_text = _invoke([f"{self.s.compiler} {use_opts} {main_dos}"])
+        proc, log_text = _invoke(_batch(use_opts))
         if "Error 1: Out of memory" in log_text and not re.search(r"[/\-]L\b", use_opts, re.IGNORECASE):
             # Large multi-unit DOS builds can exhaust real-mode TPC's 640KB heap when
             # the link buffer sits in RAM; retry with /L (link buffer on disk).
             disk_opts = f"{use_opts} /L".strip()
-            proc, log_text = _invoke([f"{self.s.compiler} {disk_opts} {main_dos}"])
+            proc, log_text = _invoke(_batch(disk_opts))
 
         exe_p = _ci_find(out_dir, f"{stem}.EXE")
         map_p = _ci_find(out_dir, f"{stem}.MAP")
@@ -387,6 +423,7 @@ class Toolchain:
 # ---------------------------------------------------------------- RTL version pinning
 
 RTL_PROBE_SOURCE = """\
+{{$T+}}
 program RTLPROBE;
 uses {uses};
 var

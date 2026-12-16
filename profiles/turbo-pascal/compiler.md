@@ -42,6 +42,12 @@ Pin these early during fingerprinting by checking small routines:
 | `{$A+}` / `{$A-}` | Word vs. byte variable alignment | Odd-sized globals aligned to even DGROUP offsets under `{$A+}`. |
 | `{$N+}` / `{$E+}` | 8087 FPU / software 8087 emulator | `CD 34..3D` Borland 8087 emulator interrupts vs. `System` 6-byte `Real` calls. |
 
+## Turbo Pascal 4.0 notes
+
+- **The `.MAP` needs a conversion step.** TPC 4.0 writes no map by default; with `{$T+}` it writes `<stem>.TPM`, and the `TOOLS\TPMAP.EXE` supplied with it turns that into `<stem>.MAP` + `<stem>.DEP` (`TPMAP <stem>`, `/M` map only, `/D` dep only). A map exists only for a program build, never a unit build. `tptc.py` runs the conversion in the same DOS session when the toolchain supplies TPMAP.EXE.
+- **No `OVERLAY` unit.** The 4.0 `TURBO.TPL` has no Borland overlay manager, so `rtl_units` must not list `OVERLAY` for a 4.0 target. (The `{$O+}` row above is TP 5.0+.)
+- **The RTL probe is weak evidence for 4.0.** It compares whole `SYSTEM` code segments, but the TP4 smart linker keeps whatever subset of SYSTEM a program calls: a probe program and the target keep different subsets, so a low match count there is expected and is not a compiler mismatch.
+
 ## Runtime library (`TURBO.TPL`)
 
 Borland units are linked from `TURBO.TPL` and/or separately supplied `.TPU` files,
