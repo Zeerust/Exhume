@@ -1249,7 +1249,14 @@ def compare_routine_two_pass(
     # 6. Pre-entry region: nested routines & literal pool bytes
     pool_bytes = 0
     nested_matched = 0
-    if orig_pre_start is not None and cand_a_pre_start is not None and cand_b_pre_start is not None:
+    if (
+        orig_pre_start is not None
+        and cand_a_pre_start is not None
+        and cand_b_pre_start is not None
+        and orig_base >= orig_pre_start
+        and cand_a_base >= cand_a_pre_start
+        and cand_b_base >= cand_b_pre_start
+    ):
         o_pre_len = orig_base - orig_pre_start
         a_pre_len = cand_a_base - cand_a_pre_start
         b_pre_len = cand_b_base - cand_b_pre_start
@@ -1738,9 +1745,11 @@ def match_unit(
               for i in range(len(ordered_b))}
 
     results: list[RoutineMatchResult] = []
-    prev_orig_end = 0
-    prev_a_end = 0
-    prev_b_end = 0
+    # End of the last span that matched, in both images, as (orig, candA, candB).
+    # Only such a span can anchor a pre-entry pool comparison: an unmatched
+    # predecessor's candidate extent is meaningless (TP4 lays routines out in
+    # declaration order, which need not follow retail order).
+    prev_matched: tuple[int, int, int] | None = None
 
     for idx, sym in enumerate(unit_syms):
         sym_up = sym.name.upper()
@@ -1754,11 +1763,7 @@ def match_unit(
                 o_end -= 1
             orig_sz = o_end - sym.offset
         if routines_filter and sym_up not in routines_filter:
-            prev_orig_end = sym.offset + orig_sz
-            if sym_up in pubs_a:
-                prev_a_end = pubs_a[sym_up] + orig_sz
-            if sym_up in pubs_b:
-                prev_b_end = pubs_b[sym_up] + orig_sz
+            prev_matched = None
             continue
 
         if sym_up in stub_names or (sym.is_init and directives["has_stub_init"]):
@@ -1768,11 +1773,7 @@ def match_unit(
                     orig_size=orig_sz, cand_size=0, matched=False, is_stub=True,
                 )
             )
-            prev_orig_end = sym.offset + orig_sz
-            if sym_up in pubs_a:
-                prev_a_end = next_a.get(sym_up, pubs_a[sym_up])
-            if sym_up in pubs_b:
-                prev_b_end = next_b.get(sym_up, pubs_b[sym_up])
+            prev_matched = None
             continue
 
         if sym_up not in pubs_a or sym_up not in pubs_b:
@@ -1783,7 +1784,7 @@ def match_unit(
                     diffs=[DiffItem(0, "opcode", f"routine {sym.name} missing from compiled .MAP (not in interface?)")],
                 )
             )
-            prev_orig_end = sym.offset + orig_sz
+            prev_matched = None
             continue
 
         a_off = pubs_a[sym_up]
@@ -1796,22 +1797,23 @@ def match_unit(
         a_sz = orig_sz if (sym.size > 0 and orig_sz <= a_max) else a_max
         b_sz = orig_sz if (sym.size > 0 and orig_sz <= b_max) else b_max
 
-        # Only check pre-entry pool when previous routine was also matched (non-stub) and contiguous
-        check_pre = (idx == 0 and sym.offset > 0) or (
-            idx > 0 and unit_syms[idx - 1].name.upper() not in stub_names
-        )
-        # Skip pre-entry pool check for the very first routine if Pass B inserted __exhume_pad_code right before it
-        if idx == 0:
-            # Find where __exhume_pad_code ends in Pass B so pool lengths remain aligned
-            pad_b_off = pubs_b.get("__EXHUME_PAD_CODE")
-            if pad_b_off is not None:
-                # Distance from pad_b end to first routine entry = b_off - (a_off - prev_a_end)
-                # Use the Pass A pre-entry length for Pass B relative to b_off.
-                cand_b_pre = b_off - (a_off - prev_a_end)
+        # Only check the pre-entry pool when the previous span matched and is
+        # contiguous in both images; otherwise the arithmetic is meaningless.
+        if idx == 0 and sym.offset > 0:
+            check_pre = True
+            pre_o, pre_a = 0, 0
+            # Skip the pool check for the first routine if Pass B inserted
+            # __exhume_pad_code right before it: measure from the pad's end.
+            if pubs_b.get("__EXHUME_PAD_CODE") is not None:
+                pre_b = b_off - (a_off - pre_a)
             else:
-                cand_b_pre = prev_b_end
+                pre_b = 0
+        elif prev_matched is not None and prev_matched[0] <= sym.offset:
+            check_pre = True
+            pre_o, pre_a, pre_b = prev_matched
         else:
-            cand_b_pre = prev_b_end
+            check_pre = False
+            pre_o = pre_a = pre_b = 0
 
         unit_file_base = (
             target_ctx.mz.header_size + unit.segment * 16
@@ -1834,9 +1836,9 @@ def match_unit(
             cand_b_size=b_sz,
             map_a=map_a,
             target_ctx=target_ctx,
-            orig_pre_start=prev_orig_end if check_pre else None,
-            cand_a_pre_start=prev_a_end if check_pre else None,
-            cand_b_pre_start=cand_b_pre if check_pre else None,
+            orig_pre_start=pre_o if check_pre else None,
+            cand_a_pre_start=pre_a if check_pre else None,
+            cand_b_pre_start=pre_b if check_pre else None,
             cand_unit_para=para_a,
             orig_file_base=(unit_file_base + sym.offset) if unit_file_base is not None else None,
             map_b=map_b,
@@ -1844,9 +1846,9 @@ def match_unit(
             data_pub_shifts=data_pub_shifts,
         )
         results.append(rm)
-        prev_orig_end = sym.offset + orig_sz
-        prev_a_end = a_off + a_sz
-        prev_b_end = b_off + b_sz
+        prev_matched = (
+            (sym.offset + orig_sz, a_off + a_sz, b_off + b_sz) if rm.matched else None
+        )
 
     # Whole-unit coverage check when no stubs remain and no --routine filter was applied
     whole_ok = False
